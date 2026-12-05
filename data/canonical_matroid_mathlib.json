@@ -1,0 +1,86 @@
+[
+  {
+    "name": "mathlib_indep",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.Indep S",
+    "lean_statement": "def mathlib_indep {α : Type*} (M : Matroid α) (S : Set α) : Prop := M.Indep S"
+  },
+  {
+    "name": "mathlib_dep",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.Dep S",
+    "lean_statement": "def mathlib_dep {α : Type*} (M : Matroid α) (S : Set α) : Prop := M.Dep S"
+  },
+  {
+    "name": "mathlib_isBase",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsBase B",
+    "lean_statement": "def mathlib_isBase {α : Type*} (M : Matroid α) (B : Set α) : Prop := M.IsBase B"
+  },
+  {
+    "name": "mathlib_isCircuit",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsCircuit C",
+    "lean_statement": "def mathlib_isCircuit {α : Type*} (M : Matroid α) (C : Set α) : Prop := M.IsCircuit C"
+  },
+  {
+    "name": "mathlib_isLoop",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsLoop e",
+    "lean_statement": "def mathlib_isLoop {α : Type*} (M : Matroid α) (e : α) : Prop := M.IsLoop e"
+  },
+  {
+    "name": "mathlib_isColoop",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsColoop e",
+    "lean_statement": "def mathlib_isColoop {α : Type*} (M : Matroid α) (e : α) : Prop := M.IsColoop e"
+  },
+  {
+    "name": "mathlib_isFlat",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsFlat F",
+    "lean_statement": "def mathlib_isFlat {α : Type*} (M : Matroid α) (F : Set α) : Prop := M.IsFlat F"
+  },
+  {
+    "name": "mathlib_isHyperplane",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsHyperplane H",
+    "lean_statement": "def mathlib_isHyperplane {α : Type*} (M : Matroid α) (H : Set α) : Prop := M.IsHyperplane H"
+  },
+  {
+    "name": "mathlib_isCocircuit",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.IsCocircuit K",
+    "lean_statement": "def mathlib_isCocircuit {α : Type*} (M : Matroid α) (K : Set α) : Prop := M.IsCocircuit K"
+  },
+  {
+    "name": "mathlib_isSpanning",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.Spanning S",
+    "lean_statement": "def mathlib_isSpanning {α : Type*} (M : Matroid α) (S : Set α) : Prop := M.Spanning S"
+  },
+  {
+    "name": "mathlib_isLoopless",
+    "kind": "definition",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.Loopless (Mathlib uses a typeclass; this wraps it).",
+    "lean_statement": "def mathlib_isLoopless {α : Type*} (M : Matroid α) : Prop := M.Loopless"
+  },
+  {
+    "name": "mathlib_closure",
+    "kind": "operation",
+    "domain": "matroid_theory",
+    "description": "Mathlib canonical: M.closure S",
+    "lean_statement": "def mathlib_closure {α : Type*} (M : Matroid α) (S : Set α) : Set α := M.closure S"
+  }
+]
