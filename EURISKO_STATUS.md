@@ -1,5 +1,7 @@
 # Eurisko Natural Numbers Experiment — Status
 
+> **Historical note:** This documents an early natural-numbers diagnostic run before proof-repair wiring and priority rebalancing. For current Lean-Eurisko results (the matroid discovery, alignment, and worth-tweak experiments), see [REPORT_MATROID.md](REPORT_MATROID.md) and [REPORT_ALIGN.md](REPORT_ALIGN.md).
+
 ## Experiment
 
 Seeded the discovery system with 15 natural number concepts (7 operations, 3
