@@ -1,3 +1,5 @@
+> **Lean-Eurisko prototype branch:** <https://github.com/metareflection/formal-disco/tree/lean-eurisko> (see [EURISKO.md](EURISKO.md), [REPORT_MATROID.md](REPORT_MATROID.md), and [REPORT_ALIGN.md](REPORT_ALIGN.md)).
+
 [![arXiv](https://img.shields.io/badge/arXiv-2607.04631-pink.svg)](https://arxiv.org/abs/2607.04631)
 
 # Formal Disco
