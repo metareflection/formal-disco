@@ -8,6 +8,8 @@ Formal Disco is a distributed system where LLM-based workers collaborate through
 
 This repository accompanies the paper *Formal Disco: Scalable Open-Ended Generation of Formally Verified Programs*. The generated datasets are available on HuggingFace: <https://huggingface.co/collections/metareflection/formal-disco>.
 
+See also our blog post of November 19, 2026, [_Formal Disco: Growing Large, Diverse Datasets of Certified Programs from Scratch_](https://kempnerinstitute.harvard.edu/research/deeper-learning/formal-disco-growing-large-diverse-datasets-of-certified-programs-from-scratch/) on the Deep Learning Blog of the Kempner Institute.
+
 ## Overview
 
 One *run* of the system starts an agenda and schedules three classes of workers (Section 3.2 of the paper), each backed by an LLM:
