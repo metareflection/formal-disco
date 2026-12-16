@@ -266,3 +266,17 @@ def remove_hints_verus(program: str, min_hints: int = 1, lam: float = 2) -> tupl
     return ''.join(result_lines), n_removed
 
 
+def remove_hints_framac(
+    program: str,
+    min_hints: int = 1,
+    lam: float = 2.0,
+    strip_asserts: bool = True,
+) -> tuple[str, int]:
+    """Remove proof hints (loop invariants/assigns/variants, body asserts) from a Frama-C program."""
+    from language.framac.acsl_utils import remove_hints_framac as _remove_hints_framac
+    return _remove_hints_framac(
+        program, min_hints=min_hints, lam=lam, strip_asserts=strip_asserts,
+    )
+
+
+

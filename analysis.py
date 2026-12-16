@@ -1831,31 +1831,55 @@ def _load_one_path(path: str) -> tuple[Language, list[str]]:
     """Load (language, program texts) for a single rarefaction source path.
 
     Supported (language is inferred, since the plot facets by language):
-      - .pkl agenda checkpoint  -> longest verified program per idea
-      - directory of .dfy/.rs   -> every file's contents (recursive)
+      - .pkl agenda checkpoint    -> longest verified program per idea
+      - .jsonl benchmark tasks    -> ground_truth (or task) entries
+      - directory of .dfy/.rs/.c  -> every file's contents (recursive)
     """
     p = Path(path)
 
     if p.is_dir():
         dfy = sorted(p.rglob("*.dfy"))
         rs = sorted(p.rglob("*.rs"))
-        if dfy and rs:
+        c_files = sorted(p.rglob("*.c"))
+        found = [(Language.DAFNY, dfy), (Language.VERUS, rs), (Language.FRAMAC, c_files)]
+        nonempty = [(lang, files) for lang, files in found if files]
+        if len(nonempty) > 1:
             raise ValueError(
-                f"{path}: directory mixes .dfy and .rs files; cannot infer language"
+                f"{path}: directory mixes multiple language extensions; cannot infer language"
             )
-        if dfy:
-            lang, files = Language.DAFNY, dfy
-        elif rs:
-            lang, files = Language.VERUS, rs
-        else:
-            raise ValueError(f"{path}: no .dfy or .rs files found")
+        if not nonempty:
+            raise ValueError(f"{path}: no .dfy, .rs, or .c files found")
+        lang, files = nonempty[0]
         return lang, [f.read_text(encoding="utf-8", errors="replace") for f in files]
+
+    if p.suffix == ".jsonl":
+        texts: list[str] = []
+        inferred = None
+        with p.open("r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                code = rec.get("ground_truth") or rec.get("task")
+                if not code:
+                    continue
+                if inferred is None:
+                    if "wp_flags" in rec or "/*@" in code or "//@" in code:
+                        inferred = Language.FRAMAC
+                    elif "verus!" in code:
+                        inferred = Language.VERUS
+                    else:
+                        inferred = Language.DAFNY
+                texts.append(code)
+        if inferred is None:
+            raise ValueError(f"{path}: no tasks found in JSONL")
+        return inferred, texts
 
     if p.suffix == ".pkl":
         agenda = load_agenda(path)
         return _detect_language(agenda), _extract_verified_texts(agenda)
 
-    raise ValueError(f"{path}: unsupported source (expected a .pkl file or a directory)")
+    raise ValueError(f"{path}: unsupported source (expected a .pkl, .jsonl, or directory)")
 
 
 def _load_rarefaction_source(spec: str) -> tuple[str, Language, list[str]]:

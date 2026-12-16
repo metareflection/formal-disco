@@ -1,0 +1,4 @@
+_target_: tasks.framac_fixer.FramaCFixerTask
+max_attempts: 32
+enforce_soundness: true
+verify_timeout: 60.0

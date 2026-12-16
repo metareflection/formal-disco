@@ -1,0 +1,3 @@
+sources:
+  - type: framacbench
+    path: ../formal-disco-frama-c-bench/data/tasks.jsonl

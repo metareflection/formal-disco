@@ -118,17 +118,19 @@ The `config/data/*-it*.yaml` configs list the agenda checkpoints that feed each 
 
 ## Downstream tasks
 
-Task definitions live in `tasks/` - `fixer.py` (the logical annotation task in Dafny: strip assertions/invariants/etc, predict them as a diff), `lemma_synth.py` (hollow a lemma body, generate the proof; language-agnostic), `verus_fixer.py` (logical annotation task for Verus). The pipeline is:
+Task definitions live in `tasks/` - `fixer.py` (the logical annotation task in Dafny: strip assertions/invariants/etc, predict them as a diff), `lemma_synth.py` (hollow a lemma body, generate the proof; language-agnostic), `verus_fixer.py` (logical annotation task for Verus), and `framac_fixer.py` (soundness-guarded logical annotation & assertion proving task for Frama-C). The pipeline is:
 
 ```bash
 # 1. Extract training examples from generated programs into train/val pickles
 python extract.py task=fixer data=agenda pickle=agenda.pkl output_prefix=fixer
+python extract.py task=framac_fixer data=agenda pickle=agenda.pkl output_prefix=framac_fixer
 
 # 2. Fine-tune on the extracted examples -- note that dafny_fixer is a file you should have in config/data/dafny_fixer.yaml
 python distill.py sft data=dafny_fixer output_dir=sft-fixer
 
-# 3. Evaluate on existing benchmarks (DafnyBench / VerusBench)
+# 3. Evaluate on existing benchmarks (DafnyBench / VerusBench / Frama-C Bench)
 python eval.py task=fixer data=dafnybench llm=vllm
+python eval.py task=framac_fixer data=framacbench llm=vllm
 ```
 
 Baselines against Claude/OpenAI models work by switching `llm=`; `baselines/` additionally contains the scaffolding-free base-LLM annotator and converters for the SAFE/VeruSyn external datasets.
