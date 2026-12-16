@@ -1,5 +1,5 @@
 sources:
   - type: framacbench
-    path: ../formal-disco-frama-c-bench/data/tasks.jsonl
+    path: ../framac-bench/data/tasks.jsonl
     task_kinds:
       - assertion_proving

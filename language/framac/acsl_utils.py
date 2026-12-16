@@ -1,6 +1,6 @@
 """ACSL hint stripping and anti-cheating soundness checks for Frama-C tasks.
 
-Self-contained mirror of `formal-disco-frama-c-bench`'s `framac_bench.acsl`
+Self-contained mirror of `framac-bench`'s `framac_bench.acsl`
 and `framac_bench.soundness` so `formal-disco` works without external package
 installation while enforcing identical verification semantics.
 """

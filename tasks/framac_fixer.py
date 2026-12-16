@@ -4,7 +4,7 @@ Frama-C fixer task: annotate/repair Frama-C (C + ACSL) programs via iterative
 LLM-guided diff application, with soundness guarding against spec hacking.
 
 Supports data sources:
-  - framacbench: load tasks from formal-disco-frama-c-bench `data/tasks.jsonl`
+  - framacbench: load tasks from framac-bench `data/tasks.jsonl`
   - pickle: load repair examples or extract from verified framac-disco agendas
   - c: load `.c` files matching a glob pattern that fail verification
 
@@ -283,7 +283,7 @@ class FramaCFixerTask(EvaluationTask):
         return all_examples
 
     def _load_framacbench(self, source: dict) -> list[dict]:
-        """Load tasks from formal-disco-frama-c-bench `data/tasks.jsonl`."""
+        """Load tasks from framac-bench `data/tasks.jsonl`."""
         jsonl_path = Path(source.get("path", source.get("jsonl_path", "")))
         if not jsonl_path.exists():
             logger.warning(f"Frama-C Bench file not found: {jsonl_path}")
