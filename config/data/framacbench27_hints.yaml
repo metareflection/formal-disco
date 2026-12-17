@@ -1,0 +1,5 @@
+sources:
+  - type: framacbench
+    path: ../framac-bench/data/tasks_framac27.jsonl
+    task_kinds:
+      - hint_completion

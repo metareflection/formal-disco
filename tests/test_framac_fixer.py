@@ -133,3 +133,19 @@ def test_to_training_record():
     assert rec is not None
     assert len(rec["messages"]) == 2
     assert rec["completion"] == diff
+
+
+def test_extract_function_definitions_no_catastrophic_backtracking():
+    # Runs of '*' (e.g. markdown bold leaking into model output) used to make _FN_DEF_RE backtrack
+    # exponentially; holding the GIL, it froze every eval thread. Must now be linear.
+    import time
+
+    from language.framac.acsl_utils import extract_function_definitions
+
+    for src in ("**Note** " * 2000 + "x", "int " + "*" * 5000 + "x"):
+        start = time.perf_counter()
+        extract_function_definitions(src)
+        assert time.perf_counter() - start < 2.0
+
+    fns = extract_function_definitions(SAMPLE_GT)
+    assert [f.name for f in fns] == ["zero_array"]

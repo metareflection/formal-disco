@@ -1,0 +1,3 @@
+# Train + val, mirroring config/data/dafny_fixer.yaml and the Dafny/Verus fixer replication runs.
+- /n/holylabs/kempner_amin_lab/Lab/namin/framac-fixer-data/framac_fixer_train.pkl
+- /n/holylabs/kempner_amin_lab/Lab/namin/framac-fixer-data/framac_fixer_val.pkl

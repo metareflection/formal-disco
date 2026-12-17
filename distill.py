@@ -533,6 +533,7 @@ def _train_with_trl(
     lora_dropout: float,
     lora_target_modules: list[str] | None,
     max_grad_norm: float = 1.0,
+    packing: bool = True,
 ) -> None:
     """Train an SFT model with TRL SFTTrainer + PEFT LoRA.
 
@@ -614,7 +615,7 @@ def _train_with_trl(
         remove_unused_columns=False,
         fp16=False,
         bf16=True,
-        packing=True,
+        packing=bool(packing),
         max_length=int(max_seq_length),
         max_grad_norm=float(max_grad_norm),
     )
@@ -624,7 +625,10 @@ def _train_with_trl(
     # count (ignoring packing): with the prompt/completion schema TRL doesn't
     # actually compact multiple records into one sequence, so a tokens/max_len
     # estimate would massively underestimate the real step count.
-    world_size = 4  # This is hardcoded for now: slurm/sft.sbatch requests 4 GPUs
+    # Data-parallel world size: 1 for `python distill.py sft` (device_map="auto" is a single
+    # process splitting the model across GPUs); set by `accelerate launch`/torchrun otherwise.
+    # (Previously hardcoded to 4, which made the max_steps cap silently not apply.)
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
     effective_batch_size = (
         int(per_device_train_batch_size) * int(gradient_accumulation_steps) * world_size
     )
@@ -722,6 +726,8 @@ def _main_sft() -> None:
         top_surprisal_fraction: Optional[float] = None
 
         # Training
+        # Sequence packing (TRL). The Dafny/Verus fixer replication runs used packing=false.
+        packing: bool = True
         max_steps: Optional[int] = None
         max_seq_length: int = 4096
         per_device_train_batch_size: int = 1
@@ -801,6 +807,7 @@ def _main_sft() -> None:
         output_dir=out_dir,
         max_seq_length=c.max_seq_length,
         max_steps=c.max_steps,
+        packing=bool(c.packing),
         per_device_train_batch_size=c.per_device_train_batch_size,
         gradient_accumulation_steps=c.gradient_accumulation_steps,
         learning_rate=c.learning_rate,

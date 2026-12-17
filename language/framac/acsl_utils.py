@@ -97,11 +97,13 @@ _C_TOKEN_RE = re.compile(
     """,
     re.VERBOSE,
 )
+# Each declaration-prefix token (qualifier, type word, `__attribute__((...))`, or run of `*`) is matched
+# atomically, so a token can be tokenized only one way and the `+` can only backtrack by dropping whole
+# tokens. The previous form (separate qualifier/type groups plus overlapping `\*+\s*` / `\s+` alternatives)
+# backtracked exponentially on some inputs and, holding the GIL, froze every eval thread.
 _FN_DEF_RE = re.compile(
     r"(?:^|\n)[ \t]*"
-    r"(?:(?:static|inline|extern|const|volatile|register|__inline__|__attribute__\s*\(\([^)]*\)\))\s+)*"
-    r"(?:(?:unsigned|signed|long|short|struct|enum|union|const|volatile)\s+)*"
-    r"(?:[A-Za-z_]\w*(?:\s*\*+)?\s+|\*+\s*)+"
+    r"(?:(?>__attribute__\s*\(\([^)]*\)\)\s+|[A-Za-z_]\w*(?:\s*\*+)?\s+|\*+\s*))+"
     r"\*?\s*([A-Za-z_]\w*)\s*"
     r"\(([^;{}]*)\)\s*\{",
     re.MULTILINE,
