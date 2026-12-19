@@ -1543,8 +1543,9 @@ _TASK_LABELS = {
     "initiate-program": "Initiate",
     "repair": "Repair",
     "extend": "Extend",
+    "strengthen": "Strengthen",
 }
-_TASK_ORDER = ["Initiate", "Repair", "Extend"]
+_TASK_ORDER = ["Initiate", "Repair", "Extend", "Strengthen"]
 
 # Font sizes, ~50% larger than the Vega-Lite defaults.
 _FONT_AXIS_LABEL = 15

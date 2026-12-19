@@ -1,0 +1,59 @@
+# Same as disco_vllm.yaml, plus the SpecDisco strengthener worker:
+# every newly verified Dafny program gets a 'strengthen' task; weak contracts are
+# tightened by the LLM and accepted only if SpecDisco's checks pass.
+# Requires the sibling ../specdisco repo (or SPECDISCO_PATH). Dafny only.
+_target_: scheduler.RoundRobinScheduler
+
+turn_fuel: 5
+language: dafny
+
+workers:
+  - _target_: worker.initiator.Initiator
+    jsonl_path: data/gh-readmes-100k.jsonl
+    distill: "success-only"
+    spec_strengthen: true
+    language: ${...language}
+    llm:
+        _target_: langchain_openai.ChatOpenAI
+        model: llm
+        base_url: ${oc.env:VLLM_BASE_URL,http://localhost:8000/v1}
+        api_key: ${oc.env:VLLM_API_KEY,EMPTY}
+
+  - _target_: worker.llm_fixer.LLMFixer
+    distill: "success-only"
+    spec_strengthen: true
+    attempt_priority_factor: 0.9
+    interest_success_boost: 1.2
+    interest_recursion_gamma: 0.0
+    language: ${...language}
+    llm:
+        _target_: langchain_openai.ChatOpenAI
+        model: llm
+        base_url: ${oc.env:VLLM_BASE_URL,http://localhost:8000/v1}
+        api_key: ${oc.env:VLLM_API_KEY,EMPTY}
+
+  - _target_: worker.editor_worker.EditorWorker
+    distill: "success-only"
+    spec_strengthen: true
+    interest_success_boost: 1.0
+    interest_recursion_gamma: 0.0
+    language: ${...language}
+    llm:
+        _target_: langchain_openai.ChatOpenAI
+        model: llm
+        base_url: ${oc.env:VLLM_BASE_URL,http://localhost:8000/v1}
+        api_key: ${oc.env:VLLM_API_KEY,EMPTY}
+
+  - _target_: worker.spec_strengthener.SpecStrengthener
+    distill: "success-only"
+    max_attempts: 2
+    attempt_priority_factor: 0.9
+    interest_success_boost: 1.2
+    interest_recursion_gamma: 0.0
+    spec_time_limit: 8
+    language: ${...language}
+    llm:
+        _target_: langchain_openai.ChatOpenAI
+        model: llm
+        base_url: ${oc.env:VLLM_BASE_URL,http://localhost:8000/v1}
+        api_key: ${oc.env:VLLM_API_KEY,EMPTY}

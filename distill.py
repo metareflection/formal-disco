@@ -144,7 +144,7 @@ def _reconstruct_program(ex: dict[str, Any], language: str) -> str | None:
     """Reconstruct the program associated with a distill example, if any.
 
     - implement/initiate/generate: response *is* a full program.
-    - repair/extend: response is a text diff to apply to arguments["program"].
+    - repair/extend/strengthen: response is a text diff to apply to arguments["program"].
     - lemma_synth (dafny): substitute the response body back into the hollowed
       program at the named lemma.
     - idea (and unknown kinds): no associated program; returns None.
@@ -163,7 +163,7 @@ def _reconstruct_program(ex: dict[str, Any], language: str) -> str | None:
 
     if kind in ("implement", "initiate", "generate"):
         return response_s
-    if kind in ("repair", "extend"):
+    if kind in ("repair", "extend", "strengthen"):
         base = args.get("program", "")
         if not base:
             return None
@@ -393,6 +393,10 @@ def build_sft_records(
             return _pb.extend(program=args.get("program", ""),
                               example_before=example_before, example_diff=example_diff,
                               example_after=example_after)
+        elif kind == "strengthen":
+            return _pb.strengthen(program=args.get("program", ""), notes=args.get("notes", ""),
+                                  example_before=example_before, example_diff=example_diff,
+                                  example_after=example_after)
         elif kind == "idea":
             return _pb.idea(repo=args.get("repo", ""), readme=args.get("readme", ""))
         elif kind == "initiate":

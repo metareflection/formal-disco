@@ -44,7 +44,9 @@ class Initiator(Worker):
         doc_snippets_min: int = 1,
         doc_snippets_max: int = 3,
         max_program_tokens: Optional[int] = DEFAULT_MAX_PROGRAM_TOKENS,
+        spec_strengthen: bool = False,
     ):
+        self._spec_strengthen = bool(spec_strengthen)
         self._rng = rng or random.Random()
         self._max_program_tokens = max_program_tokens
         self._rows = self._load_jsonl(jsonl_path)
@@ -173,7 +175,7 @@ class Initiator(Worker):
                 if ver.outcome == VerificationOutcome.SUCCESS:
                     # Save to dataset/.
                     dataset_path = f"dataset/{os.path.basename(prog_path)}"
-                    await agenda.create_object(Object(
+                    dataset_path = await agenda.create_object(Object(
                         path=dataset_path,
                         type=f"{self._language}-program",
                         parents=[prog_obj_path],
@@ -184,6 +186,13 @@ class Initiator(Worker):
                             "parent_idea": f"initiated/{slug}",
                         },
                     ))
+
+                    if self._spec_strengthen and program_within_limit(program_text, self._max_program_tokens):
+                        await agenda.add_task(Task(
+                            id="str", type="strengthen",
+                            properties={"program": prog_obj_path, "snapshot": dataset_path},
+                            interest_dependencies=[prog_obj_path],
+                        ))
 
                     # Enqueue extend task.
                     if program_within_limit(program_text, self._max_program_tokens):

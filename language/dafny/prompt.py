@@ -128,6 +128,53 @@ class DafnyPromptBuilder(PromptBuilder):
         )
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
+    def strengthen(
+        self,
+        *,
+        program: str,
+        notes: str,
+        example_before: str,
+        example_diff: str,
+        example_after: str,
+    ) -> list[ChatMessage]:
+        """Prompt the model to strengthen weak method contracts of a verified Dafny program."""
+        system = (
+            "You are an expert Dafny developer. You will be given a Dafny program that verifies,"
+            " but some of its method specifications are weak: they do not pin down what the"
+            " method actually does, so callers cannot rely on them.\n"
+            "Your job is to STRENGTHEN the specifications of the flagged methods by emitting a"
+            " DIFF in a simple, line-based format.\n\n"
+            "Rules:\n"
+            "- Only change `requires` and `ensures` clauses of methods. Do NOT change any method"
+            " body, function, predicate, lemma, datatype, class field, or any other code.\n"
+            "- Do not make preconditions stronger (narrower) than they are now, and do not drop"
+            " or weaken existing postconditions: add or tighten `ensures` so that they describe"
+            " the result precisely.\n"
+            "- The program must still verify with the original method bodies.\n\n"
+            "Diff format:\n"
+            "- Lines starting with '@@' are anchors (search-forward markers). These don't modify"
+            " the program, but just start a new 'block' of changes in your patch.\n"
+            "- Lines starting with '=' keep that exact line: find it forward and advance the"
+            " cursor.\n"
+            "- Lines starting with '-' delete that exact line found forward.\n"
+            "- Lines starting with '+' add a new line at the current cursor.\n\n"
+            "- All diff lines should start with one of the special characters above and a space"
+            " following them. Other lines will be completely ignored\n"
+            "Output ONLY the diff. No explanations.\n\n"
+            f"Here is an example of a diff:\n\n"
+            f"Text before:\n{example_before}\n\n"
+            f"Example of model output (diff in the format you must follow):\n{example_diff}\n\n"
+            f"Text after:\n{example_after}"
+        )
+        user = (
+            f"Program:\n{program}\n\n"
+            f"Specification weaknesses found by checking the contracts alone:\n{notes}\n\n"
+            "Strengthen the `ensures` (and, only if needed, relax the `requires`) of the flagged"
+            " methods so that their contracts determine their results, without changing any"
+            " implementation.\n"
+        )
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
     def initiate(
         self,
         *,

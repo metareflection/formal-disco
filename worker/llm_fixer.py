@@ -34,6 +34,7 @@ class LLMFixer(Worker):
         interest_recursion_gamma: float = 0.0,
         distill: Optional[Literal['success-only', 'all']] = 'success-only',
         max_program_tokens: Optional[int] = DEFAULT_MAX_PROGRAM_TOKENS,
+        spec_strengthen: bool = False,
     ) -> None:
         self._llm = llm
         self._backend = Language[language.upper()].get_backend()
@@ -44,6 +45,7 @@ class LLMFixer(Worker):
         self._interest_success_boost = float(interest_success_boost)
         self._interest_recursion_gamma = float(interest_recursion_gamma)
         self._distill = distill
+        self._spec_strengthen = bool(spec_strengthen)
         self._chain = self._llm | CodeOutputParser()
 
     async def work(self, agenda: Agenda, fuel: int) -> None:
@@ -151,7 +153,7 @@ class LLMFixer(Worker):
                 if ver.outcome == VerificationOutcome.SUCCESS:
                     dataset_path = f"dataset/{os.path.basename(program_path)}"
                     parent_idea = prog_obj.parents[0] if prog_obj.parents else None
-                    await agenda.create_object(Object(
+                    dataset_path = await agenda.create_object(Object(
                         path=dataset_path,
                         type=f"{self._language}-program",
                         parents=[program_path],
@@ -161,6 +163,13 @@ class LLMFixer(Worker):
                             "parent_idea": parent_idea,
                         },
                     ))
+
+                    if self._spec_strengthen and program_within_limit(repaired_text, self._max_program_tokens):
+                        await agenda.add_task(Task(
+                            id="str", type="strengthen",
+                            properties={"program": program_path, "snapshot": dataset_path},
+                            interest_dependencies=[program_path],
+                        ))
 
                 status_notes = {
                     "program_path": program_path,

@@ -53,6 +53,8 @@ class PromptBuilder:
       - implement: generate a program from a natural-language idea.
       - repair: fix a failing program given verifier output.
       - extend: expand or improve a working program.
+      - strengthen: tighten the requires/ensures of a verified program whose
+        specifications are weak, without touching implementations.
     """
 
     def implement(self, idea: str) -> list[ChatMessage]:
@@ -75,6 +77,17 @@ class PromptBuilder:
         example_diff: str,
         example_after: str,
     ) -> list[ChatMessage]:
+        raise NotImplementedError
+
+    def strengthen(
+        self,
+        program: str,
+        notes: str,
+        example_before: str,
+        example_diff: str,
+        example_after: str,
+    ) -> list[ChatMessage]:
+        """Prompt the model to strengthen weak specifications (contracts only) via a diff."""
         raise NotImplementedError
 
     def idea(self, repo: str, readme: str) -> list[ChatMessage]:
