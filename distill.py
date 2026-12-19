@@ -314,12 +314,45 @@ def _filter_by_surprisal(
     return [records[i] for i in kept], kept_counts
 
 
+def _import_specdisco_filter():
+    """Lazily import SpecDisco's Gate-2 filter from an installed package or sibling repo."""
+    try:
+        from specdisco.integrations.formal_disco import filter_distill_records_by_spec_strength
+        return filter_distill_records_by_spec_strength
+    except ImportError:
+        sibling = Path(
+            os.environ.get(
+                "SPECDISCO_PATH",
+                Path(__file__).resolve().parent.parent / "specdisco",
+            )
+        )
+        if sibling.is_dir() and str(sibling) not in sys.path:
+            sys.path.insert(0, str(sibling))
+        try:
+            from specdisco.integrations.formal_disco import filter_distill_records_by_spec_strength
+            return filter_distill_records_by_spec_strength
+        except ImportError as exc:
+            raise ImportError(
+                "spec_filter_enabled=True requires the `specdisco` package (pip install -e ../specdisco, "
+                f"place `specdisco/` as a sibling directory at {sibling}, or set SPECDISCO_PATH)."
+            ) from exc
+
+
 def build_sft_records(
     pickle_paths: list[str | Path],
     success_only: bool,
     outcome_success_values: tuple[str, ...] = ("success",),
     language: str = "dafny",
     top_surprisal_fraction: float | None = None,
+    spec_filter_enabled: bool = False,
+    spec_min_uniqueness: float = 0.5,
+    spec_reject_vacuous: bool = True,
+    spec_reject_unconstrained: bool = True,
+    spec_allow_no_eligible_methods: bool = True,
+    spec_require_opaque_clean: bool = False,
+    spec_filter_workers: int = 8,
+    spec_filter_time_limit: int = 8,
+    spec_filter_cache: str | Path | None = None,
 ) -> tuple[list[dict[str, str]], Counter[str]]:
     """Build TRL/HF records for chat-style SFT.
 
@@ -389,10 +422,10 @@ def build_sft_records(
     # Second pass: build SFT records
     records: list[dict[str, str]] = []
     counts: Counter[str] = Counter()
-    # Parallel list of source examples, only populated when we will filter by
-    # surprisal afterwards (so we can rank within each prompt type).
+    # Parallel list of source examples, populated when we will apply orthogonal
+    # Gate-2 spec-strength filtering or top-surprisal selection afterwards.
     source_examples: list[dict[str, Any]] | None = (
-        [] if top_surprisal_fraction is not None else None
+        [] if (top_surprisal_fraction is not None or spec_filter_enabled) else None
     )
     for pickle_path in pickle_paths:
         for ex in _iter_distill_examples_from_pickle(pickle_path):
@@ -442,6 +475,33 @@ def build_sft_records(
             counts[kind] += 1
             if source_examples is not None:
                 source_examples.append(ex)
+
+    if spec_filter_enabled and source_examples is not None:
+        if language.lower() != "dafny":
+            raise ValueError(
+                f"spec_filter_enabled currently supports language='dafny' only, got {language!r}"
+            )
+        filter_fn = _import_specdisco_filter()
+        print(
+            f"\n[specdisco Gate-2] filtering {len(records)} examples "
+            f"(min_uniqueness={spec_min_uniqueness}, reject_vacuous={spec_reject_vacuous}, "
+            f"reject_unconstrained={spec_reject_unconstrained}, opaque_clean={spec_require_opaque_clean}, "
+            f"workers={spec_filter_workers}, cache={spec_filter_cache})"
+        )
+        records, source_examples, counts, _spec_summary = filter_fn(
+            records,
+            source_examples,
+            reconstruct_program=lambda ex: _reconstruct_program(ex, language),
+            min_uniqueness_rate=spec_min_uniqueness,
+            reject_vacuous=spec_reject_vacuous,
+            reject_unconstrained=spec_reject_unconstrained,
+            allow_no_eligible_methods=spec_allow_no_eligible_methods,
+            require_opaque_clean=spec_require_opaque_clean,
+            skip_baseline_verify=bool(success_only),
+            time_limit=spec_filter_time_limit,
+            workers=spec_filter_workers,
+            cache_path=spec_filter_cache,
+        )
 
     if top_surprisal_fraction is not None and source_examples is not None:
         if not (0.0 < top_surprisal_fraction <= 1.0):
@@ -721,6 +781,17 @@ def _main_sft() -> None:
         # entropy-maximization-style data selection for iterative SFT.
         top_surprisal_fraction: Optional[float] = None
 
+        # Optional orthogonal Gate-2 spec-strength filter via sibling `specdisco` repo.
+        spec_filter_enabled: bool = False
+        spec_min_uniqueness: float = 0.5
+        spec_reject_vacuous: bool = True
+        spec_reject_unconstrained: bool = True
+        spec_allow_no_eligible_methods: bool = True
+        spec_require_opaque_clean: bool = False
+        spec_filter_workers: int = 16
+        spec_filter_time_limit: int = 8
+        spec_filter_cache: Optional[str] = None
+
         # Training
         max_steps: Optional[int] = None
         max_seq_length: int = 4096
@@ -774,6 +845,15 @@ def _main_sft() -> None:
         outcome_success_values=success_values,
         language=c.language,
         top_surprisal_fraction=c.top_surprisal_fraction,
+        spec_filter_enabled=bool(c.spec_filter_enabled),
+        spec_min_uniqueness=float(c.spec_min_uniqueness),
+        spec_reject_vacuous=bool(c.spec_reject_vacuous),
+        spec_reject_unconstrained=bool(c.spec_reject_unconstrained),
+        spec_allow_no_eligible_methods=bool(c.spec_allow_no_eligible_methods),
+        spec_require_opaque_clean=bool(c.spec_require_opaque_clean),
+        spec_filter_workers=int(c.spec_filter_workers),
+        spec_filter_time_limit=int(c.spec_filter_time_limit),
+        spec_filter_cache=c.spec_filter_cache,
     )
 
     # Print training data statistics

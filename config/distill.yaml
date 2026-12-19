@@ -26,6 +26,19 @@ treat_goal_unproven_as_success: false
 # for iterative SFT. Set to null to disable.
 top_surprisal_fraction: 0.33
 
+# Optional orthogonal Gate-2 specification-strength filter (via sibling `specdisco` repo).
+# Runs BEFORE top-surprisal selection so Formal Disco maximizes feature entropy strictly
+# within the verified, strong-spec pool. Disabled by default so baseline runs are unchanged.
+spec_filter_enabled: false
+spec_min_uniqueness: 0.5
+spec_reject_vacuous: true
+spec_reject_unconstrained: true
+spec_allow_no_eligible_methods: true
+spec_require_opaque_clean: false
+spec_filter_workers: 16
+spec_filter_time_limit: 8
+spec_filter_cache: null
+
 # Training
 max_seq_length: 8192
 max_steps: null
