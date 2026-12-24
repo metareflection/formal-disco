@@ -66,8 +66,8 @@ def _ms(name, uniqueness="unique", vacuity="non_vacuous", unconstrained=False):
 
 # --- pure helpers -----------------------------------------------------------
 
-def test_contract_only_updates_accepts_ensures_change():
-    updates = ss.contract_only_updates(WEAK, STRONG)
+def test_contract_updates_accepts_ensures_change():
+    updates = ss.contract_updates(WEAK, STRONG)
     assert len(updates) == 1
     u = updates[0]
     assert u.method_name == "Abs"
@@ -75,26 +75,49 @@ def test_contract_only_updates_accepts_ensures_change():
     assert u.new_ensures == ["y >= 0", "x >= 0 ==> y == x", "x < 0 ==> y == -x"]
 
 
-def test_contract_only_updates_ignores_comment_and_whitespace_changes():
+def test_contract_updates_ignores_comment_and_whitespace_changes():
     reformatted = STRONG.replace("// absolute value", "// |x|").replace("{ y := -x; }", "{  y := -x;  }")
-    assert ss.contract_only_updates(WEAK, reformatted)
+    assert ss.contract_updates(WEAK, reformatted)
 
 
-def test_contract_only_updates_rejects_body_change():
+def test_contract_updates_allows_body_change_with_contract_change():
+    [u] = ss.contract_updates(WEAK, BODY_CHANGED)
+    assert u.new_ensures == ["y >= 0", "y == x || y == -x"]
+
+
+def test_contract_updates_allows_new_helper_function():
+    new = "function AbsF(x: int): int { if x < 0 then -x else x }\n" + WEAK.replace(
+        "  ensures y >= 0\n", "  ensures y >= 0\n  ensures y == AbsF(x)\n")
+    assert ss.contract_updates(WEAK, new)
+
+
+def test_contract_updates_rejects_body_change_only():
+    body_only = WEAK.replace("if x < 0 { y := -x; } else { y := x; }", "y := if x < 0 then -x else x;")
+    with pytest.raises(ss.ContractChangeError, match="does not change any method contract"):
+        ss.contract_updates(WEAK, body_only)
+
+
+def test_contract_updates_rejects_no_change():
     with pytest.raises(ss.ContractChangeError):
-        ss.contract_only_updates(WEAK, BODY_CHANGED)
+        ss.contract_updates(WEAK, WEAK)
 
 
-def test_contract_only_updates_rejects_no_change():
-    with pytest.raises(ss.ContractChangeError):
-        ss.contract_only_updates(WEAK, WEAK)
-
-
-def test_contract_only_updates_rejects_function_contract_change():
-    old = "function F(x: int): int\n{\n  x + 1\n}\n"
-    new = "function F(x: int): int\n  ensures F(x) > x\n{\n  x + 1\n}\n"
-    with pytest.raises(ss.ContractChangeError):
-        ss.contract_only_updates(old, new)
+@pytest.mark.parametrize("old, new, match", [
+    # changing an existing function (its contract or its body)
+    ("function F(x: int): int\n{\n  x + 1\n}\n" + WEAK,
+     "function F(x: int): int\n  ensures F(x) > x\n{\n  x + 1\n}\n" + STRONG, "existing functions"),
+    ("function F(x: int): int\n{\n  x + 1\n}\n" + WEAK,
+     "function F(x: int): int\n{\n  x + 2\n}\n" + STRONG, "existing functions"),
+    # removing an existing predicate
+    ("predicate P(x: int) { x > 0 }\n" + WEAK, STRONG, "existing functions"),
+    # changing a method signature
+    (WEAK, STRONG.replace("returns (y: int)", "returns (y: nat)"), "signatures"),
+    # adding a method
+    (WEAK, STRONG + "\nmethod Extra() returns (r: int) ensures r == 0 { r := 0; }\n", "adds or removes methods"),
+])
+def test_contract_updates_rejects_disallowed_changes(old, new, match):
+    with pytest.raises(ss.ContractChangeError, match=match):
+        ss.contract_updates(old, new)
 
 
 def test_weakness_notes_name_methods_and_returns():
@@ -128,23 +151,36 @@ class _FakeLLM:
     def __init__(self, response: str):
         self.response = response
         self.calls = 0
+        self.prompts = []
 
     def __or__(self, _parser):
         return self
 
-    def invoke(self, _msgs):
+    def invoke(self, msgs):
         self.calls += 1
+        self.prompts.append(msgs[-1].content)
         return self.response
+
+
+_OUTPUTS = {
+    VerificationOutcome.SUCCESS: "\nDafny program verifier finished with 1 verified, 0 errors\n",
+    VerificationOutcome.GOAL_UNPROVEN: "abs.dfy(4,0): Error: a postcondition could not be proved on this"
+                                       " return path\n\nDafny program verifier finished with 0 verified, 1 error\n",
+    VerificationOutcome.FAIL: "abs.dfy(3,10): Error: unresolved identifier: z\n"
+                              "1 resolution/type errors detected in abs.dfy\n",
+}
+PROOF_FAIL = "abs.dfy(5,4): Error: assertion might not hold\n\nDafny program verifier finished with 0 verified, 1 error\n"
 
 
 class _FakeBackend:
     prompt_builder = DafnyPromptBuilder()
 
-    def __init__(self, outcome=VerificationOutcome.SUCCESS):
+    def __init__(self, outcome=VerificationOutcome.SUCCESS, stdout=None):
         self.outcome = outcome
+        self.stdout = stdout if stdout is not None else _OUTPUTS[outcome]
 
     def verify(self, _prog):
-        return VerificationOutput(outcome=self.outcome, status=0, stdout="0 errors", stderr="")
+        return VerificationOutput(outcome=self.outcome, status=0, stdout=self.stdout, stderr="")
 
 
 class _G2:
@@ -154,10 +190,10 @@ class _G2:
 
 
 def _make_worker(monkeypatch, *, candidate=STRONG, verify=VerificationOutcome.SUCCESS,
-                 g2=True, diag=None):
+                 g2=True, diag=None, stdout=None):
     llm = _FakeLLM("<diff>")
     w = ss.SpecStrengthener(llm=llm, max_attempts=2)
-    w._backend = _FakeBackend(verify)
+    w._backend = _FakeBackend(verify, stdout)
     w._check_g2 = lambda *a, **k: _G2(g2)
     diag = diag or {
         WEAK: [_ms("Abs", "non_unique")],
@@ -243,8 +279,8 @@ def test_worker_skips_llm_for_strong_spec(monkeypatch):
 
 
 @pytest.mark.parametrize("kwargs, reason", [
-    (dict(candidate=BODY_CHANGED), "non_contract_change"),
-    (dict(verify=VerificationOutcome.GOAL_UNPROVEN), "verification"),
+    (dict(candidate=STRONG.replace("returns (y: int)", "returns (y: nat)")), "disallowed_change"),
+    (dict(verify=VerificationOutcome.FAIL), "verification: FAIL: abs.dfy(3,10): Error: unresolved"),
     (dict(g2=False), "g2"),
     (dict(diag={WEAK: [_ms("Abs", "non_unique")], STRONG: [_ms("Abs", "non_unique")]}), "no_improvement"),
 ])
@@ -271,6 +307,73 @@ def test_worker_rejects_then_fails_after_max_attempts(monkeypatch, kwargs, reaso
     asyncio.run(run())
 
 
+def test_worker_retry_prompt_includes_previous_rejection(monkeypatch):
+    async def run():
+        agenda = LocalAgenda(checkpoint_path=None)
+        snap, tid = await _setup(agenda)
+        w, llm = _make_worker(monkeypatch, g2=False)
+        await w.work(agenda, fuel=2)
+
+        assert llm.calls == 2
+        assert "Previous attempts" not in llm.prompts[0]
+        assert "Previous attempts on this program were rejected" in llm.prompts[1]
+        assert "postcondition retreat" in llm.prompts[1]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("verify, stdout, outcome", [
+    (VerificationOutcome.GOAL_UNPROVEN, None, "GOAL_UNPROVEN"),
+    # failing assert: the backend says FAIL, but the program resolved
+    (VerificationOutcome.FAIL, PROOF_FAIL, "FAIL"),
+])
+def test_worker_hands_unproven_strengthening_to_fixer(monkeypatch, verify, stdout, outcome):
+    async def run():
+        agenda = LocalAgenda(checkpoint_path=None)
+        snap, tid = await _setup(agenda)
+        w, llm = _make_worker(monkeypatch, verify=verify, stdout=stdout)
+        await w.work(agenda, fuel=1)
+
+        st = agenda._status[tid]
+        assert st.work_status == WorkStatus.DONE
+        assert st.worker_notes["spec"] == "handed_to_fixer"
+        cand_path = st.worker_notes["candidate"]
+        cand = await agenda.get_object(cand_path)
+        assert cand.content.decode() == STRONG
+        assert cand.properties["verification_outcome"] == outcome
+        assert "Error" in cand.properties["verification_stdout"]
+        assert cand.properties["strengthen_candidate_of"] == snap
+        assert cand.properties["parent_idea"] == "ideas/abs"
+        assert cand.interestingness == 2.0
+
+        repairs = [t for t in agenda._tasks.values() if t.type == "repair"]
+        assert len(repairs) == 1 and repairs[0].properties["program"] == cand_path
+
+        # Live program and dataset untouched; no success distill example.
+        assert (await agenda.get_object("programs/abs.dfy")).content.decode() == WEAK
+        assert list(_objects(agenda, "dataset/")) == [snap]
+        assert not _objects(agenda, "distil/")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(g2=False),
+    dict(diag={WEAK: [_ms("Abs", "non_unique")], STRONG: [_ms("Abs", "non_unique")]}),
+])
+def test_worker_does_not_hand_non_strengthening_to_fixer(monkeypatch, kwargs):
+    async def run():
+        agenda = LocalAgenda(checkpoint_path=None)
+        snap, tid = await _setup(agenda)
+        w, _ = _make_worker(monkeypatch, verify=VerificationOutcome.GOAL_UNPROVEN, **kwargs)
+        await w.work(agenda, fuel=1)
+
+        assert agenda._status[tid].work_status == WorkStatus.ATTEMPTED
+        assert not [t for t in agenda._tasks.values() if t.type == "repair"]
+
+    asyncio.run(run())
+
+
 def test_build_sft_records_includes_strengthen(tmp_path):
     import pickle
     from distill import build_sft_records
@@ -288,3 +391,42 @@ def test_build_sft_records_includes_strengthen(tmp_path):
     assert counts["strengthen"] == 1
     user = records[0]["prompt"][-1]["content"]
     assert WEAK in user and "`Abs`" in user
+
+
+def test_worker_hands_off_to_custom_task_type(monkeypatch):
+    async def run():
+        agenda = LocalAgenda(checkpoint_path=None)
+        snap, tid = await _setup(agenda)
+        w, _ = _make_worker(monkeypatch, verify=VerificationOutcome.GOAL_UNPROVEN)
+        w._handoff_task_type = "repair-strengthen"
+        await w.work(agenda, fuel=1)
+
+        types = sorted(t.type for t in agenda._tasks.values() if t.type != "strengthen")
+        assert types == ["repair-strengthen"]
+
+    asyncio.run(run())
+
+
+def test_llm_fixer_claims_only_its_task_type():
+    from worker.llm_fixer import LLMFixer
+
+    async def run():
+        agenda = LocalAgenda(checkpoint_path=None)
+        await agenda.create_object(Object(path="programs/abs.dfy", type="dafny-program",
+                                          content=WEAK.encode()))
+        tid = await agenda.add_task(Task(id="rep", type="repair",
+                                         properties={"program": "programs/abs.dfy"}))
+        llm = _FakeLLM("<diff>")
+        fixer = LLMFixer(llm=llm, task_type="repair-strengthen")
+        await fixer.work(agenda, fuel=1)
+
+        assert llm.calls == 0
+        assert agenda._status[tid].work_status == WorkStatus.NEW
+
+    asyncio.run(run())
+
+
+def test_strengthen_prompt_says_keep_existing_ensures():
+    msgs = DafnyPromptBuilder().strengthen(program=WEAK, notes="- method `Abs`: ...",
+                                           example_before="a", example_diff="b", example_after="c")
+    assert "Keep EVERY existing `ensures` clause" in msgs[0]["content"]

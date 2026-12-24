@@ -35,7 +35,11 @@ class LLMFixer(Worker):
         distill: Optional[Literal['success-only', 'all']] = 'success-only',
         max_program_tokens: Optional[int] = DEFAULT_MAX_PROGRAM_TOKENS,
         spec_strengthen: bool = False,
+        task_type: str = "repair",
     ) -> None:
+        # task_type lets a second fixer instance serve only a separate queue
+        # (e.g. 'repair-strengthen' candidates handed over by the SpecStrengthener).
+        self._task_type = task_type
         self._llm = llm
         self._backend = Language[language.upper()].get_backend()
         self._language = language.lower()
@@ -50,7 +54,7 @@ class LLMFixer(Worker):
 
     async def work(self, agenda: Agenda, fuel: int) -> None:
         while fuel > 0:
-            result = await agenda.claim_next_tasks(type="repair")
+            result = await agenda.claim_next_tasks(type=self._task_type)
             if result is None:
                 break
 

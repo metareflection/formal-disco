@@ -1,6 +1,9 @@
 # Same as disco_vllm.yaml, plus the SpecDisco strengthener worker:
 # every newly verified Dafny program gets a 'strengthen' task; weak contracts are
 # tightened by the LLM and accepted only if SpecDisco's checks pass.
+# Strengthened candidates whose proofs do not go through yet are handed to a
+# dedicated LLMFixer via 'repair-strengthen' tasks, so they do not starve behind
+# the main repair queue.
 # Requires the sibling ../specdisco repo (or SPECDISCO_PATH). Dafny only.
 _target_: scheduler.RoundRobinScheduler
 
@@ -51,6 +54,21 @@ workers:
     interest_success_boost: 1.2
     interest_recursion_gamma: 0.0
     spec_time_limit: 8
+    handoff_task_type: repair-strengthen
+    language: ${...language}
+    llm:
+        _target_: langchain_openai.ChatOpenAI
+        model: llm
+        base_url: ${oc.env:VLLM_BASE_URL,http://localhost:8000/v1}
+        api_key: ${oc.env:VLLM_API_KEY,EMPTY}
+
+  - _target_: worker.llm_fixer.LLMFixer
+    task_type: repair-strengthen
+    distill: "success-only"
+    spec_strengthen: true
+    attempt_priority_factor: 0.9
+    interest_success_boost: 1.2
+    interest_recursion_gamma: 0.0
     language: ${...language}
     llm:
         _target_: langchain_openai.ChatOpenAI

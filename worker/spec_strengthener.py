@@ -7,15 +7,20 @@ snapshot of the verified program. This worker:
   1. Scores the snapshot with SpecDisco (batched non-vacuity + output
      uniqueness, two Dafny calls). Programs with strong specs are marked done
      without any LLM call.
-  2. Otherwise, describes the weak methods to the LLM and asks for a diff that
-     changes only method `requires`/`ensures`.
-  3. Accepts the candidate only if: the change touches method contracts only;
-     the program still verifies; SpecDisco's G2 check proves no precondition
-     narrowing / postcondition retreat; and the number of output-unique methods
-     strictly increases with no new vacuous or unconstrained methods.
-  4. On acceptance, records a 'strengthen' distillation example and a new
-     `dataset/` object. The live program object is updated in place only if it
+  2. Otherwise, describes the weak methods to the LLM (plus the reasons earlier
+     attempts were rejected) and asks for a diff that strengthens their contracts.
+     Bodies, proof annotations and new helper declarations may change too; method
+     signatures and existing functions/predicates/datatypes may not.
+  3. Checks that the candidate parses and resolves, that SpecDisco's G2 check proves
+     no precondition narrowing / postcondition retreat, and that the number of
+     output-unique methods strictly increases with no new vacuous or unconstrained
+     methods. These spec checks only verify injected lemmas, so they do not need
+     the candidate's own proofs to go through.
+  4. If the candidate verifies: records a 'strengthen' distillation example and a
+     new `dataset/` object. The live program object is updated in place only if it
      still holds the snapshot content (an extender may have moved it on).
+     If only its proofs fail (GOAL_UNPROVEN): stores it as a new program with a
+     'repair' task, so the LLMFixer can finish the proof.
 
 Requires the sibling `specdisco` repo (or SPECDISCO_PATH, or an installed
 `specdisco` package). Dafny only.
@@ -36,6 +41,7 @@ from language import Language, Program, VerificationOutcome
 from patch import apply_text_diff, TEXT_DIFF_EXAMPLE, TEXT_BEFORE_EXAMPLE, TEXT_AFTER_EXAMPLE
 
 from . import Worker, _to_langchain_messages
+from .limits import DEFAULT_MAX_PROGRAM_TOKENS, program_within_limit
 
 logger = logging.getLogger(__name__)
 
@@ -63,52 +69,69 @@ def ensure_specdisco_importable() -> None:
 
 
 class ContractChangeError(ValueError):
-    """The candidate changed something other than method requires/ensures."""
+    """The candidate changes the program in a way the strengthener does not allow."""
 
 
-_CONTRACT_KINDS = ("requires", "ensures")
+_FROZEN_KINDS = ("function", "predicate", "datatype")
 
 
-def _contract_skeleton(source: str) -> str:
-    """The program with all method requires/ensures removed, comments dropped, whitespace collapsed."""
-    from specdisco.dafny_parser import parse_dafny
+def _normalize(text: str) -> str:
     from language.dafny import _remove_comments
-
-    spans = []
-    for d in parse_dafny(source):
-        if d.kind != "method":
-            continue
-        for c in list(d.requires) + list(d.ensures):
-            spans.append((c.span.start, c.span.end))
-    out = source
-    for start, end in sorted(spans, reverse=True):
-        out = out[:start] + out[end:]
-    out = _remove_comments(out)
-    return re.sub(r"\s+", " ", out).strip()
+    return re.sub(r"\s+", " ", _remove_comments(text)).strip()
 
 
-def contract_only_updates(old_source: str, new_source: str) -> list:
-    """Return SpecDisco `MethodContractUpdate`s if `new_source` differs from
-    `old_source` only in method requires/ensures; raise ContractChangeError otherwise."""
+def _signature(d) -> tuple:
+    return (
+        d.type_params,
+        tuple((p.name, re.sub(r"\s+", "", p.type_str)) for p in d.params),
+        tuple((p.name, re.sub(r"\s+", "", p.type_str)) for p in d.returns),
+    )
+
+
+def contract_updates(old_source: str, new_source: str) -> list:
+    """Return SpecDisco `MethodContractUpdate`s for the method contracts that
+    `new_source` changes; raise ContractChangeError if the change is not allowed.
+
+    Allowed: changing method requires/ensures, method bodies (including loop
+    invariants, asserts, ghost code), lemmas, and adding new declarations
+    (helper functions, predicates, lemmas). Not allowed: adding/removing/renaming
+    methods, changing method signatures, or changing an existing function,
+    predicate or datatype -- the G2 check evaluates the old contracts in the
+    candidate program, so redefining a helper could silently weaken them.
+    Safe because the candidate must still verify against contracts that the
+    G2 check proves are at least as strong as the old ones.
+    """
     from specdisco.dafny_parser import parse_dafny
     from specdisco.strengthen import MethodContractUpdate
 
-    if _contract_skeleton(old_source) != _contract_skeleton(new_source):
-        raise ContractChangeError("candidate changes code outside method requires/ensures")
+    old_decls, new_decls = parse_dafny(old_source), parse_dafny(new_source)
 
-    def methods_by_name(src: str) -> dict[str, Any]:
-        ms = [d for d in parse_dafny(src) if d.kind == "method"]
-        names = [d.name for d in ms]
-        dups = [n for n, k in Counter(names).items() if k > 1]
+    def methods_by_name(decls) -> dict[str, Any]:
+        ms = [d for d in decls if d.kind == "method"]
+        dups = [n for n, k in Counter(d.name for d in ms).items() if k > 1]
         if dups:
             # SpecDisco's G2 check indexes methods by simple name.
             raise ContractChangeError(f"ambiguous method names: {sorted(dups)}")
         return {d.name: d for d in ms}
 
-    old_m = methods_by_name(old_source)
-    new_m = methods_by_name(new_source)
+    old_m, new_m = methods_by_name(old_decls), methods_by_name(new_decls)
     if set(old_m) != set(new_m):
-        raise ContractChangeError("candidate adds or removes methods")
+        added, removed = sorted(set(new_m) - set(old_m)), sorted(set(old_m) - set(new_m))
+        raise ContractChangeError(f"candidate adds or removes methods (added {added}, removed {removed})")
+    changed_sigs = sorted(n for n in old_m if _signature(old_m[n]) != _signature(new_m[n]))
+    if changed_sigs:
+        raise ContractChangeError(f"candidate changes method signatures: {changed_sigs}")
+
+    def frozen(decls, src) -> dict[tuple, str]:
+        return {
+            (d.kind, d.qualified_name): _normalize(src[d.span.start:d.span.end])
+            for d in decls if d.kind in _FROZEN_KINDS
+        }
+
+    old_f, new_f = frozen(old_decls, old_source), frozen(new_decls, new_source)
+    touched = sorted(q for (k, q), text in old_f.items() if new_f.get((k, q)) != text)
+    if touched:
+        raise ContractChangeError(f"candidate changes or removes existing functions/predicates/datatypes: {touched}")
 
     def exprs(clauses) -> list[str]:
         return [re.sub(r"\s+", " ", c.expr).strip() for c in clauses]
@@ -195,6 +218,25 @@ def is_improvement(old_methods: list, new_methods: list) -> tuple[bool, str]:
     return True, f"output-unique methods {so['unique_methods']} -> {sn['unique_methods']}"
 
 
+def _proof_only_failure(ver: Any) -> bool:
+    """True if the program parses and resolves and only its proofs fail, so the fixer
+    can take it over. The backend labels only postcondition failures GOAL_UNPROVEN;
+    other proof failures (assertions, invariants, index bounds, ...) come back as FAIL.
+    Dafny prints its "verifier finished" summary only after parsing and resolution succeed."""
+    if ver.outcome == VerificationOutcome.GOAL_UNPROVEN:
+        return True
+    out = (ver.stdout or "") + "\n" + (ver.stderr or "")
+    return ver.outcome == VerificationOutcome.FAIL and "Dafny program verifier finished with" in out
+
+
+def _first_error(stdout: str, stderr: str, limit: int = 300) -> str:
+    """First error line from verifier output, for retry feedback."""
+    for line in (stdout + "\n" + stderr).splitlines():
+        if "Error" in line or "error" in line:
+            return line.strip()[:limit]
+    return ""
+
+
 class SpecStrengthener(Worker):
     """Consumes 'strengthen' tasks: tightens weak contracts of verified Dafny programs."""
 
@@ -208,6 +250,10 @@ class SpecStrengthener(Worker):
         interest_recursion_gamma: float = 0.0,
         distill: Optional[Literal['success-only', 'all']] = 'success-only',
         spec_time_limit: int = 8,
+        max_program_tokens: Optional[int] = DEFAULT_MAX_PROGRAM_TOKENS,
+        interest_handoff: float = 2.0,
+        handoff_task_type: str = "repair",
+        log_diff_chars: int = 4000,
     ) -> None:
         if language.lower() != 'dafny':
             raise ValueError(f"SpecStrengthener supports language='dafny' only, got {language!r}")
@@ -226,6 +272,14 @@ class SpecStrengthener(Worker):
         self._interest_recursion_gamma = float(interest_recursion_gamma)
         self._distill = distill
         self._spec_time_limit = spec_time_limit
+        self._max_program_tokens = max_program_tokens
+        # Interest of a candidate handed to the fixer. The Initiator gives its own
+        # GOAL_UNPROVEN programs 1.5; at the default 1.0 these repairs starve.
+        self._interest_handoff = float(interest_handoff)
+        # Task type for handed-off candidates; a dedicated LLMFixer with a matching
+        # task_type keeps them from starving behind the main repair queue.
+        self._handoff_task_type = handoff_task_type
+        self._log_diff_chars = int(log_diff_chars)
         self._chain = self._llm | CodeOutputParser()
 
     async def _record_distill(self, agenda: Agenda, parent: str, program: str, notes: str,
@@ -255,6 +309,41 @@ class SpecStrengthener(Worker):
                                      priority_factor=self._attempt_priority_factor,
                                      new_notes={"strengthen_failures": failures})
 
+    async def _hand_to_fixer(self, agenda: Agenda, task: Task, program_path: str, snapshot_path: str,
+                             snap_obj: Any, src: str, notes: str, diff_text: str, new_text: str,
+                             ver: Any, why: str, old_summary: dict, new_summary: dict) -> None:
+        logger.info("Strengthen task %s handed to fixer for %s: %s", task.id, program_path, why)
+        await self._record_distill(agenda, snapshot_path, src, notes, diff_text, "goal_unproven")
+        snap_props = getattr(snap_obj, 'properties', {}) or {}
+        stem, ext = os.path.splitext(os.path.basename(program_path))
+        cand_path = await agenda.create_object(Object(
+            path=f"programs/{stem}-str{ext}",
+            type=f"{self._language}-program",
+            parents=[snapshot_path],
+            content=new_text.encode("utf-8"),
+            interestingness=self._interest_handoff,
+            properties={
+                "parent_idea": snap_props.get("parent_idea"),
+                "strengthen_candidate_of": snapshot_path,
+                "specdisco": new_summary,
+                "verification_outcome": ver.outcome.name,
+                "verification_stdout": ver.stdout,
+                "verification_stderr": ver.stderr,
+            },
+        ))
+        if program_within_limit(new_text, self._max_program_tokens):
+            await agenda.add_task(Task(
+                id="rep", type=self._handoff_task_type,
+                properties={"program": cand_path},
+                interest_dependencies=[cand_path],
+            ))
+        await agenda.update_task(task.id, work_status=WorkStatus.DONE, new_notes={
+            "spec": "handed_to_fixer",
+            "candidate": cand_path,
+            "specdisco_before": old_summary,
+            "specdisco_after": new_summary,
+        })
+
     async def work(self, agenda: Agenda, fuel: int) -> None:
         while fuel > 0:
             result = await agenda.claim_next_tasks(type="strengthen")
@@ -283,6 +372,10 @@ class SpecStrengthener(Worker):
                     continue
 
                 notes = format_weakness_notes(old_methods, src)
+                previous = list(status.worker_notes.get('strengthen_failures', []))
+                if previous:
+                    notes += "\n\nPrevious attempts on this program were rejected:\n" + "\n".join(
+                        f"- {r}" for r in previous)
                 msgs = _to_langchain_messages(
                     self._backend.prompt_builder.strengthen(
                         program=src,
@@ -295,6 +388,9 @@ class SpecStrengthener(Worker):
                 diff_text = self._chain.invoke(msgs).strip()
 
                 async def reject(outcome: str, reason: str) -> None:
+                    # Log the rejected diff so rejections can be diagnosed from worker logs.
+                    logger.info("Strengthen task %s rejected diff (%s):\n%s", task.id, outcome,
+                                diff_text[:self._log_diff_chars])
                     await self._record_distill(agenda, snapshot_path, src, notes, diff_text, outcome)
                     await self._reject(agenda, task, status, reason)
 
@@ -305,20 +401,24 @@ class SpecStrengthener(Worker):
                     continue
 
                 try:
-                    updates = contract_only_updates(src, new_text)
+                    updates = contract_updates(src, new_text)
                 except ContractChangeError as e:
-                    await reject("non_contract_change", f"non_contract_change: {e}")
+                    await reject("disallowed_change", f"disallowed_change: {e}")
                     continue
 
                 new_prog = Program(new_text, Language[self._language.upper()], name=program_path)
                 ver = self._backend.verify(new_prog)
-                if ver.outcome != VerificationOutcome.SUCCESS:
-                    await reject(ver.outcome.name.lower(), f"verification: {ver.outcome.name}")
+                if ver.outcome != VerificationOutcome.SUCCESS and not _proof_only_failure(ver):
+                    await reject(ver.outcome.name.lower(), f"verification: {ver.outcome.name}: "
+                                 f"{_first_error(ver.stdout, ver.stderr)}")
                     continue
 
+                # The spec checks only verify their own injected lemmas, so they
+                # are meaningful even when the candidate's bodies do not verify yet.
                 g2 = self._check_g2(src, new_text, updates, time_limit=self._spec_time_limit)
                 if not g2.passed:
-                    await reject("g2_fail", f"g2: {g2.reason}")
+                    g2_status = (getattr(g2, "details", None) or {}).get("status")
+                    await reject("g2_fail", f"g2: {g2.reason} [dafny status: {g2_status}]")
                     continue
 
                 new_methods = self._diagnose(new_text, time_limit=self._spec_time_limit)
@@ -326,9 +426,17 @@ class SpecStrengthener(Worker):
                 if not ok:
                     await reject("no_improvement", f"no_improvement: {why}")
                     continue
+                new_summary = spec_summary(new_methods)
+
+                if ver.outcome != VerificationOutcome.SUCCESS:
+                    # The contracts are a proven strengthening but the proof does not go
+                    # through yet: hand the candidate to the fixer as a normal repair task.
+                    await self._hand_to_fixer(agenda, task, program_path, snapshot_path, snap_obj,
+                                              src, notes, diff_text, new_text, ver,
+                                              why, old_summary, new_summary)
+                    continue
 
                 # Accepted.
-                new_summary = spec_summary(new_methods)
                 logger.info("Strengthen task %s accepted for %s: %s", task.id, program_path, why)
                 await self._record_distill(agenda, snapshot_path, src, notes, diff_text, "success")
 

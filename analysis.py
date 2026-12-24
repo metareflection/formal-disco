@@ -1542,6 +1542,7 @@ def _wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, floa
 _TASK_LABELS = {
     "initiate-program": "Initiate",
     "repair": "Repair",
+    "repair-strengthen": "Repair",
     "extend": "Extend",
     "strengthen": "Strengthen",
 }

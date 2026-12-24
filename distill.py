@@ -662,13 +662,25 @@ def _train_with_trl(
 
     report_to = ["wandb"] if use_wandb else ["none"]
 
+    # warmup_ratio was removed from TrainingArguments in transformers 5.2: convert it to
+    # warmup_steps over the run's actual length (this process trains with batch
+    # per_device_train_batch_size * gradient_accumulation_steps; capped by max_steps).
+    _actual_steps = math.ceil(
+        math.ceil(len(records) / (int(per_device_train_batch_size) * int(gradient_accumulation_steps)))
+        * float(num_train_epochs)
+    )
+    if max_steps and int(max_steps) > 0:
+        _actual_steps = min(_actual_steps, int(max_steps))
+    warmup_steps = math.ceil(float(warmup_ratio) * _actual_steps)
+    print(f"[warmup] warmup_ratio={warmup_ratio} -> warmup_steps={warmup_steps} of ~{_actual_steps}")
+
     training_args = SFTConfig(
         output_dir=output_dir,
         per_device_train_batch_size=int(per_device_train_batch_size),
         gradient_accumulation_steps=int(gradient_accumulation_steps),
         learning_rate=float(learning_rate),
         num_train_epochs=float(num_train_epochs),
-        warmup_ratio=float(warmup_ratio),
+        warmup_steps=int(warmup_steps),
         lr_scheduler_type=lr_scheduler_type,
         logging_steps=int(logging_steps),
         save_steps=int(save_steps),
